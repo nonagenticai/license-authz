@@ -894,6 +894,38 @@ METERING_UNMETERED_ROUTES: dict[str, tuple[tuple[str, str, re.Pattern[str]], ...
 }
 
 
+# Machine polls that CANNOT be keyed on a resolved service_key, because the
+# destination host is the PUBLIC GATEWAY and carries no single service:
+# (reason, app, method, whole-path regex). `app` is the key billing itself files
+# these rows under, declared here rather than derived.
+#
+# ⛔ WHY THIS TABLE HAS TO EXIST. `METERING_UNMETERED_ROUTES` is keyed by
+# `_metering_service_key`, which resolves the DESTINATION HOST through
+# METERING_HOST_SERVICE_KEYS. The coding gate calls
+# `https://api.nonagentic.ai/coding` — one host shared by every service behind
+# the public gateway — so it maps to no single service and resolves to "". A
+# host-keyed rule for it would match nothing and would read like a fix while
+# changing nothing. Billing still files those rows under `coding`: it derives
+# the key from the PATH PREFIX (billing `SERVICE_KEY_MAP`), not from the host.
+# Measured 2026-12-01: 358 of the 360 metering events written in 13 minutes were
+# this poll, ~50 MB/day of ledger for zero billable usage.
+#
+# Applied ONLY when the host resolves to no service_key, which keeps the two
+# tables' shared invariant intact: a rule belongs to a service, never to a path
+# — the same path on a mapped host stays metered.
+#   coding_job_status_poll - the coding gate CLI (`coding check`) polls
+#       `GET /coding/api/jobs/{job_id}` while the job runs: every 2s, and every
+#       250ms for the first 10s (coding `src/client/mod.rs`). That is ~40 polls
+#       in the first ten seconds of every gate run, then one per two seconds, on
+#       every branch of every repo. A status read the gate issues on its own
+#       schedule is not usage a tenant asked for, and no plan prices it.
+#       Submission (`POST /coding/api/jobs`), the list, `/jobs/{id}/<sub>` and
+#       every other /coding route stay metered.
+METERING_UNMETERED_PATHS: tuple[tuple[str, str, str, re.Pattern[str]], ...] = (
+    ("coding_job_status_poll", "coding", "GET", re.compile(r"/coding/api/jobs/[^/]+")),
+)
+
+
 # Consumed services whose EVERY authorised request is unmetered here, because
 # the caller already meters it per END tenant: service_key -> reason.
 #   metered_by_inference_router - `vllm.example` (pgx vLLM). Its only caller is
@@ -917,13 +949,17 @@ def _unmetered_route(
     if service_reason := METERING_UNMETERED_SERVICES.get(strict_bound_app):
         return service_reason, strict_bound_app
     service_key = _metering_service_key(request)
-    rules = METERING_UNMETERED_ROUTES.get(service_key)
-    if not rules:
-        return None
     normalized = _normalize_route_path(path)
-    for reason, rule_method, pattern in rules:
+    for reason, rule_method, pattern in METERING_UNMETERED_ROUTES.get(service_key, ()):
         if method == rule_method and pattern.fullmatch(normalized):
             return reason, service_key
+    if service_key:
+        # A MAPPED host is never overridden by a path rule — the rule belongs to
+        # the service, never to the path (see METERING_UNMETERED_PATHS).
+        return None
+    for reason, app, rule_method, pattern in METERING_UNMETERED_PATHS:
+        if method == rule_method and pattern.fullmatch(normalized):
+            return reason, app
     return None
 
 
@@ -1349,6 +1385,9 @@ del _drop_reason
 #                        `ext_authz_check`, the only place this is decided.
 #   lead_bridge_poll   — marketing's once-a-minute intake read on sales; see
 #                        METERING_UNMETERED_ROUTES. `app` is the service_key.
+#   coding_job_status_poll — the coding gate's 2s job-status poll on the public
+#                        gateway host; see METERING_UNMETERED_PATHS. `app` is the
+#                        key billing files those rows under, not a host key.
 #   metered_by_inference_router — every authorised call to vllm.example; see
 #                        METERING_UNMETERED_SERVICES. `app` is the service_key.
 # Born at 0 per app, same reason as the dropped counter above.
@@ -1363,6 +1402,8 @@ del _skip_app
 for _skip_service, _skip_rules in METERING_UNMETERED_ROUTES.items():
     for _skip_rule in _skip_rules:
         metric_metering_events_skipped.labels(reason=_skip_rule[0], app=_skip_service)
+for _skip_reason, _skip_app, _skip_method, _skip_pattern in METERING_UNMETERED_PATHS:
+    metric_metering_events_skipped.labels(reason=_skip_reason, app=_skip_app)
 for _skip_service, _skip_service_reason in METERING_UNMETERED_SERVICES.items():
     metric_metering_events_skipped.labels(reason=_skip_service_reason, app=_skip_service)
 

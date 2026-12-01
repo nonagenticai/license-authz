@@ -24,13 +24,13 @@ TENANT_UUID = "0192a3b4-c5d6-7e8f-9012-345678901234"
 CONTROL_SERVICE = "control-service"
 
 
-def _active_response() -> dict:
+def _active_response(app_key: str = "workers") -> dict:
     return {
         "active": True,
         "tenant_id": TENANT_UUID,
         "subject_id": "sub_123",
         "license_id": "lic_abc",
-        "app": {"id": "app_workers", "key": "workers"},
+        "app": {"id": f"app_{app_key}", "key": app_key},
         "plan": {"id": "premium", "code": "PRM"},
     }
 
@@ -143,11 +143,18 @@ def _skipped(reason: str, app_key: str) -> float:
     return REGISTRY.get_sample_value(SKIPPED_METRIC, {"reason": reason, "app": app_key}) or 0.0
 
 
-async def _request(method: str, path: str, **headers: str) -> tuple[int, AsyncMock]:
-    """One licence-token request; returns (status, the XADD mock)."""
+async def _request(
+    method: str, path: str, app_key: str = "workers", **headers: str
+) -> tuple[int, AsyncMock]:
+    """One licence-token request; returns (status, the XADD mock).
+
+    `app_key` must match what APP_ROUTE_REGISTRY binds the requested path to, or
+    the request is denied `app_route_mismatch` before metering is reached — the
+    `/coding/` prefix binds to the `coding` app, not to `workers`.
+    """
     mock_redis = AsyncMock(spec=redis.asyncio.Redis)
     mock_redis.xadd = AsyncMock()
-    respx.post(INTROSPECT_URL).respond(200, json=_active_response())
+    respx.post(INTROSPECT_URL).respond(200, json=_active_response(app_key))
     async with lifespan(app):
         app.state.redis = mock_redis
         try:
@@ -258,6 +265,116 @@ class TestLeadBridgePollIsNotMetered:
                 app.state.redis = None
         assert response.status_code in (401, 402, 403)
         assert _skipped("lead_bridge_poll", "sales") == before
+
+
+CODING_JOB_ID = "0192a3b4-0000-7000-8000-0000000000c1"
+CODING_POLL_PATH = f"/coding/api/jobs/{CODING_JOB_ID}"
+CODING_REASON = "coding_job_status_poll"
+CODING_APP = "coding"
+
+
+class TestCodingJobStatusPollIsNotMetered:
+    """The coding gate polls `GET /coding/api/jobs/{id}` every 2s while a check
+    runs (250ms for the first 10s), on every branch of every repo. It is
+    authorised exactly as before and never written to the billing stream.
+
+    ⛔ THE RULE CANNOT BE KEYED ON service_key, and these tests pin that. The
+    gate calls `https://api.nonagentic.ai/coding` — one host shared by every
+    service behind the public gateway — so `_metering_service_key` resolves it
+    to "". Billing files the rows under `coding` from the PATH prefix. A
+    host-keyed rule would match nothing here and read like a fix.
+    """
+
+    def test_skip_series_is_born_at_zero(self):
+        labels = {"reason": CODING_REASON, "app": CODING_APP}
+        assert REGISTRY.get_sample_value(SKIPPED_METRIC, labels) is not None
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {},
+            {"x-forwarded-host": "api.nonagentic.ai"},
+            {"Host": "api.nonagentic.ai"},
+            {"Host": "api.nonagentic.ai:443"},
+        ],
+    )
+    @pytest.mark.parametrize("path", [CODING_POLL_PATH, CODING_POLL_PATH + "?x=1"])
+    async def test_poll_is_authorised_and_emits_no_event(self, headers, path):
+        """⛔ FAILS WHEN REVERTED: without METERING_UNMETERED_PATHS this poll is
+        XADDed like any other request — 358 of 360 events in a measured 13
+        minutes were exactly this call."""
+        before = _skipped(CODING_REASON, CODING_APP)
+        status, xadd = await _request("GET", path, app_key=CODING_APP, **headers)
+        assert status == 200
+        xadd.assert_not_awaited()
+        assert _skipped(CODING_REASON, CODING_APP) == before + 1
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            # submission, not a poll
+            ("POST", "/coding/api/jobs"),
+            # the list route
+            ("GET", "/coding/api/jobs"),
+            ("GET", "/coding/api/jobs/"),
+            # a sub-resource of one job is a read, not a status poll
+            ("GET", CODING_POLL_PATH + "/logs"),
+            ("GET", CODING_POLL_PATH + "/"),
+            ("DELETE", CODING_POLL_PATH),
+            ("HEAD", CODING_POLL_PATH),
+            # another route on the same service
+            ("GET", "/coding/api/sources"),
+        ],
+    )
+    async def test_every_other_coding_request_is_metered(self, method, path):
+        """NEGATIVE CONTROL: the rule is one method on one whole path."""
+        before = _skipped(CODING_REASON, CODING_APP)
+        status, xadd = await _request(method, path, app_key=CODING_APP)
+        assert status == 200
+        xadd.assert_awaited_once()
+        assert _skipped(CODING_REASON, CODING_APP) == before
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {"Host": "sales.sales:8004"},
+            {"x-forwarded-host": "sales-api.example"},
+        ],
+    )
+    async def test_same_path_on_a_mapped_host_stays_metered(self, headers):
+        """The invariant BOTH tables share: a rule belongs to a service, never to
+        a path. With the host resolving to a real service_key the path rule must
+        not fire, so a service that happens to serve `/coding/...` is unaffected."""
+        before = _skipped(CODING_REASON, CODING_APP)
+        status, xadd = await _request("GET", CODING_POLL_PATH, app_key=CODING_APP, **headers)
+        assert status == 200
+        xadd.assert_awaited_once()
+        assert xadd.await_args[0][1].get("service_key") == "sales"
+        assert _skipped(CODING_REASON, CODING_APP) == before
+
+    @respx.mock
+    async def test_poll_without_a_valid_licence_is_still_denied(self):
+        """Authorisation is untouched: the skip sits after the allow decision."""
+        respx.post(INTROSPECT_URL).respond(200, json={"active": False})
+        before = _skipped(CODING_REASON, CODING_APP)
+        mock_redis = AsyncMock(spec=redis.asyncio.Redis)
+        mock_redis.xadd = AsyncMock()
+        async with lifespan(app):
+            app.state.redis = mock_redis
+            try:
+                transport = ASGITransport(app=app)
+                async with AsyncClient(transport=transport, base_url="http://test") as ac:
+                    response = await ac.get(
+                        CODING_POLL_PATH,
+                        headers={"Authorization": "Bearer dead_token"},
+                    )
+            finally:
+                app.state.redis = None
+        assert response.status_code in (401, 402, 403)
+        assert _skipped(CODING_REASON, CODING_APP) == before
 
 
 VLLM_REASON = "metered_by_inference_router"
