@@ -1898,7 +1898,7 @@ APP_ROUTE_REGISTRY: dict[str, str | tuple[str, ...]] = {
     "/image-gen/": "conveyor",
     # `/unlimited-svg/` is the NATIVE SVG host on mini1 (POST /api/svg, raw image
     # bytes -> editable SVG), not a modality gateway: gitops routes the prefix
-    # straight to unlimited-svg.internal:9213 and strips it. Owner direction
+    # straight to the estate's internal SVG host and strips it. Owner direction
     # 2026-12-07: conveyor, agent and care-bus-agents are the licensed callers,
     # each on its own existing app licence (the `/tts/` tuple shape). The host
     # itself mounts no auth; this edge binding is the licence gate. `/<p>/health`
