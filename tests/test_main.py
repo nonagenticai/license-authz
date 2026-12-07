@@ -1214,15 +1214,15 @@ class TestAppRouteEnforcement:
 
     def test_registry_is_not_silently_empty(self):
         """A parametrised gate over an EMPTY registry would pass while enforcing
-        nothing, so pin the population. 13 prefixes -> 12 distinct values:
+        nothing, so pin the population. 14 prefixes -> 13 distinct values:
         /tts/ and /asr/ share the ("w2v", "speech") transition set.
 
         2026-11-22: 17 entries were removed after checking every one against the
         live `api-external-routes` VirtualService and the cluster's Deployments
         — no route existed for any of them, so the binding protected nothing.
         `/image/` retired in favour of `/image-gen/` (conveyor)."""
-        assert len(APP_ROUTE_REGISTRY) == 13
-        assert len(set(APP_ROUTE_REGISTRY.values())) == 12
+        assert len(APP_ROUTE_REGISTRY) == 14
+        assert len(set(APP_ROUTE_REGISTRY.values())) == 13
         assert "/vllm/" in APP_ROUTE_REGISTRY
 
     def test_image_gen_prefix_demands_a_conveyor_licence(self):
@@ -1238,6 +1238,15 @@ class TestAppRouteEnforcement:
         # branch handles it — so record the real answer rather than implying a
         # gate this function does not provide.
         assert _check_app_route("w2v", "/image/api/image/generate", "POST") is True
+
+    def test_unlimited_svg_prefix_demands_its_licensed_callers(self):
+        """`/unlimited-svg/` is the native SVG host on mini1, bound to the three
+        licensed callers — conveyor, agent and care-bus (care-bus-agents runs
+        under app key `care-bus`). Any other key is a mismatch."""
+        assert _registered_app_key("/unlimited-svg/api/svg") == "conveyor"
+        for key in ("conveyor", "agent", "care-bus"):
+            assert _check_app_route(key, "/unlimited-svg/api/svg", "POST") is True
+        assert _check_app_route("w2v", "/unlimited-svg/api/svg", "POST") is False
 
     def test_laya_prefix_demands_a_laya_licence(self):
         """`/laya/` (pgx laya bridge) is bound to app `laya`: a licence for any
