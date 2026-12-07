@@ -266,7 +266,8 @@ class TestJwtModeIntegration:
 
     @pytest.mark.parametrize("path", ["/tts/api/tts/synthesize", "/asr/api/asr/transcribe"])
     async def test_jwt_mode_speech_routes_derive_w2v_during_transition(self, monkeypatch, path):
-        """/tts/ and /asr/ accept ("w2v", "speech") (owner decision 2026-10-22).
+        """/tts/ and /asr/ accept ("w2v", "speech", "conveyor") (owner decision
+        2026-10-22; `conveyor` added for the M5T content tools).
         A JWT caller with NO `x-app-key` must keep today's behaviour: the
         derived key is the primary, `w2v` — not `speech` — until Studio migrates."""
         from jwt_mode import KEYCLOAK_ISSUER, VerifiedClaims
