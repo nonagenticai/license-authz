@@ -1881,12 +1881,14 @@ APP_ROUTE_REGISTRY: dict[str, str | tuple[str, ...]] = {
     # ⚠️ TRANSITION SET: `w2v` is still accepted so Studio callers on
     # api.nonagentic.ai do not break. `w2v` is PRIMARY on purpose: a JWT caller
     # without `x-app-key` derives the primary, and today that is `w2v` (Studio).
-    # Licence-token callers carry their own key, so a `speech` token passes
-    # regardless of order. When Studio migrates, the order flips to
-    # ("speech", "w2v"), or `w2v` is dropped and these become "speech".
+    # Licence-token callers carry their own key, so a `speech` or `conveyor`
+    # token passes regardless of order. `conveyor` was added for the M5T
+    # content tools (speech media), which call the gateway under a conveyor
+    # licence. When Studio migrates, the order flips to
+    # ("speech", "w2v", "conveyor"), or `w2v` is dropped.
     # The backing Deployment is ABSENT today — same rule as the three above.
-    "/tts/": ("w2v", "speech"),
-    "/asr/": ("w2v", "speech"),
+    "/tts/": ("w2v", "speech", "conveyor"),
+    "/asr/": ("w2v", "speech", "conveyor"),
     # `/image-gen/` is the NATIVE image host (POST /v1/images/generations), not
     # the modality-gateway dialect above: it forwards straight to the estate's
     # own image-generation server, and conveyor is the caller that owns it

@@ -1215,7 +1215,7 @@ class TestAppRouteEnforcement:
     def test_registry_is_not_silently_empty(self):
         """A parametrised gate over an EMPTY registry would pass while enforcing
         nothing, so pin the population. 14 prefixes -> 13 distinct values:
-        /tts/ and /asr/ share the ("w2v", "speech") transition set.
+        /tts/ and /asr/ share the ("w2v", "speech", "conveyor") transition set.
 
         2026-11-22: 17 entries were removed after checking every one against the
         live `api-external-routes` VirtualService and the cluster's Deployments
@@ -1264,18 +1264,19 @@ class TestAppRouteEnforcement:
             ("/asr/api/transcribe", "POST"),
         ],
     )
-    def test_speech_prefixes_accept_the_speech_w2v_transition_set(self, path, method):
+    def test_speech_prefixes_accept_the_speech_w2v_conveyor_transition_set(self, path, method):
         """TTS/ASR are shared platform services (owner decision 2026-10-22):
         bound to app `speech`, with `w2v` still accepted — and still PRIMARY, so
-        unkeyed JWT callers keep deriving `w2v` — until Studio migrates. Any
-        other app's licence — the GPU ones included — is a mismatch, and so is
-        an unkeyed token."""
+        unkeyed JWT callers keep deriving `w2v` — until Studio migrates, plus
+        `conveyor` for the M5T content tools. Any other app's licence — the GPU
+        ones included — is a mismatch, and so is an unkeyed token."""
         from main import _registered_app_keys
 
         assert _registered_app_key(path) == "w2v"
-        assert _registered_app_keys(path) == ("w2v", "speech")
+        assert _registered_app_keys(path) == ("w2v", "speech", "conveyor")
         assert _check_app_route("speech", path, method) is True
         assert _check_app_route("w2v", path, method) is True
+        assert _check_app_route("conveyor", path, method) is True
         for other in ("vllm", "laya", "inference-router", "workers", "licenses", "speechx"):
             assert _check_app_route(other, path, method) is False, other
         assert _check_app_route(None, path, method) is False
@@ -1287,14 +1288,14 @@ class TestAppRouteEnforcement:
         `/api/tts/...` the internal tts host serves, stay unregistered."""
         assert _registered_app_key(path) is None
 
-    @pytest.mark.parametrize("app_key", ["speech", "w2v"])
+    @pytest.mark.parametrize("app_key", ["speech", "w2v", "conveyor"])
     @pytest.mark.parametrize("path", ["/tts/api/tts/synthesize", "/asr/api/asr/transcribe"])
     @respx.mock
     async def test_transition_keys_on_speech_routes_are_allowed(
         self, app_key: str, path: str, client: AsyncClient
     ):
-        """End-to-end through ext_authz: `speech` and `w2v` both pass on
-        /tts/ and /asr/ during the transition."""
+        """End-to-end through ext_authz: `speech`, `w2v` and `conveyor` all pass
+        on /tts/ and /asr/ during the transition."""
         respx.post(INTROSPECT_URL).respond(200, json=_active_response(app_key=app_key))
         response = await client.post(path, headers={"Authorization": "Bearer tok"})
         assert response.status_code == 200
