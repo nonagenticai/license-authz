@@ -1907,9 +1907,9 @@ APP_ROUTE_REGISTRY: dict[str, str | tuple[str, ...]] = {
     # stays open (2-segment health paths are exempted before ext_authz).
     "/unlimited-svg/": ("conveyor", "agent", "care-bus"),
     # `/vlm/` and `/ocr/` are the native mlx-inference hosts reached through
-    # api.nonagentic.ai: `/vlm/` forwards to mlx-api-text.internal:9131 (Qwen2-VL
+    # api.nonagentic.ai: `/vlm/` forwards to the tailnet VLM host on :9131 (Qwen2-VL
     # chat/vision), `/ocr/` forwards to mlx-ocr-gateway, which injects the
-    # upstream MLX_API_KEY before mlx-api-media.internal:9131 (PaddleOCR-VL).
+    # upstream MLX_API_KEY before the tailnet OCR host on :9131 (PaddleOCR-VL).
     # Owner direction 2026-12-17 ("Add https gateway routes"): conveyor is the
     # licensed caller that owns the vision / OCR actions.
     # The prefixes strip at the edge; any other app's licence is a mismatch.
