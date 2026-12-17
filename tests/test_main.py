@@ -1214,16 +1214,39 @@ class TestAppRouteEnforcement:
 
     def test_registry_is_not_silently_empty(self):
         """A parametrised gate over an EMPTY registry would pass while enforcing
-        nothing, so pin the population. 14 prefixes -> 13 distinct values:
+        nothing, so pin the population. 16 prefixes -> 13 distinct values:
         /tts/ and /asr/ share the ("w2v", "speech", "conveyor") transition set.
 
         2026-11-22: 17 entries were removed after checking every one against the
         live `api-external-routes` VirtualService and the cluster's Deployments
         — no route existed for any of them, so the binding protected nothing.
-        `/image/` retired in favour of `/image-gen/` (conveyor)."""
-        assert len(APP_ROUTE_REGISTRY) == 14
+        `/image/` retired in favour of `/image-gen/` (conveyor). `/vlm/` and
+        `/ocr/` added 2026-12-17, both conveyor."""
+        assert len(APP_ROUTE_REGISTRY) == 16
         assert len(set(APP_ROUTE_REGISTRY.values())) == 13
         assert "/vllm/" in APP_ROUTE_REGISTRY
+
+    @pytest.mark.parametrize(
+        "path",
+        ["/vlm/v1/chat/completions", "/vlm/v1/models", "/ocr/v1/ocr"],
+    )
+    def test_vlm_and_ocr_prefixes_demand_a_conveyor_licence(self, path):
+        """`/vlm/` and `/ocr/` are the native mlx-inference hosts reached through
+        api.nonagentic.ai; both are bound to app `conveyor` (owner direction
+        2026-12-17). Any other app's licence — including the GPU ones — is a
+        mismatch, and so is an unkeyed token."""
+        assert _registered_app_key(path) == "conveyor"
+        assert _check_app_route("conveyor", path, "POST") is True
+        for other in ("w2v", "speech", "vllm", "agent", "care-bus"):
+            assert _check_app_route(other, path, "POST") is False, other
+        assert _check_app_route(None, path, "POST") is False
+        assert _check_app_route("", path, "POST") is False
+
+    @pytest.mark.parametrize("path", ["/vlm", "/ocr", "/vlmx/a", "/ocrx/a"])
+    def test_vlm_ocr_binding_does_not_overreach(self, path):
+        """Prefix-bound with the trailing slash: bare and lookalike paths stay
+        unregistered."""
+        assert _registered_app_key(path) is None
 
     def test_image_gen_prefix_demands_a_conveyor_licence(self):
         """`/image-gen/` is the native MOSS-Image host and belongs to conveyor,

@@ -1906,6 +1906,15 @@ APP_ROUTE_REGISTRY: dict[str, str | tuple[str, ...]] = {
     # itself mounts no auth; this edge binding is the licence gate. `/<p>/health`
     # stays open (2-segment health paths are exempted before ext_authz).
     "/unlimited-svg/": ("conveyor", "agent", "care-bus"),
+    # `/vlm/` and `/ocr/` are the native mlx-inference hosts reached through
+    # api.nonagentic.ai: `/vlm/` forwards to mlx-api-text.internal:9131 (Qwen2-VL
+    # chat/vision), `/ocr/` forwards to mlx-ocr-gateway, which injects the
+    # upstream MLX_API_KEY before mlx-api-media.internal:9131 (PaddleOCR-VL).
+    # Owner direction 2026-12-17 ("Add https gateway routes"): conveyor is the
+    # licensed caller that owns the vision / OCR actions.
+    # The prefixes strip at the edge; any other app's licence is a mismatch.
+    "/vlm/": "conveyor",
+    "/ocr/": "conveyor",
     # ── retired 2026-11-22: entries for paths api.nonagentic.ai never routed ───
     # `/kag/`, `/kag-graph/`, `/kag-orchestrator/`, `/graph-adapter/`, `/nlp/`,
     # `/hirag/`, `/karma/`, `/ingestion/`, `/skills/`, `/tools/`, `/procedures/`,
