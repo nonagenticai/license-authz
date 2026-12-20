@@ -1915,6 +1915,11 @@ APP_ROUTE_REGISTRY: dict[str, str | tuple[str, ...]] = {
     # The prefixes strip at the edge; any other app's licence is a mismatch.
     "/vlm/": "conveyor",
     "/ocr/": "conveyor",
+    # `/jeveration/` is the new public API route bound to the `jeveration`
+    # licence app: a licence for any other app is a mismatch, and an unkeyed
+    # token is refused. Prefix-bound with the trailing slash, so the bare
+    # `/jeveration` and lookalike paths stay unregistered.
+    "/jeveration/": "jeveration",
     # ── retired 2026-11-22: entries for paths api.nonagentic.ai never routed ───
     # `/kag/`, `/kag-graph/`, `/kag-orchestrator/`, `/graph-adapter/`, `/nlp/`,
     # `/hirag/`, `/karma/`, `/ingestion/`, `/skills/`, `/tools/`, `/procedures/`,
