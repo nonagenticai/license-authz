@@ -1214,16 +1214,17 @@ class TestAppRouteEnforcement:
 
     def test_registry_is_not_silently_empty(self):
         """A parametrised gate over an EMPTY registry would pass while enforcing
-        nothing, so pin the population. 16 prefixes -> 13 distinct values:
+        nothing, so pin the population. 17 prefixes -> 14 distinct values:
         /tts/ and /asr/ share the ("w2v", "speech", "conveyor") transition set.
 
         2026-11-22: 17 entries were removed after checking every one against the
         live `api-external-routes` VirtualService and the cluster's Deployments
         — no route existed for any of them, so the binding protected nothing.
         `/image/` retired in favour of `/image-gen/` (conveyor). `/vlm/` and
-        `/ocr/` added 2026-12-17, both conveyor."""
-        assert len(APP_ROUTE_REGISTRY) == 16
-        assert len(set(APP_ROUTE_REGISTRY.values())) == 13
+        `/ocr/` added 2026-12-17, both conveyor. `/jeveration/` added
+        2026-12-20, app `jeveration`."""
+        assert len(APP_ROUTE_REGISTRY) == 17
+        assert len(set(APP_ROUTE_REGISTRY.values())) == 14
         assert "/vllm/" in APP_ROUTE_REGISTRY
 
     @pytest.mark.parametrize(
@@ -1247,6 +1248,73 @@ class TestAppRouteEnforcement:
         """Prefix-bound with the trailing slash: bare and lookalike paths stay
         unregistered."""
         assert _registered_app_key(path) is None
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/jeveration/",
+            "/jeveration/v1/text-to-image",
+            "/jeveration/v1/text-to-image/",
+            "/jeveration/health",
+        ],
+    )
+    def test_jeveration_prefix_demands_a_jeveration_licence(self, path):
+        """`/jeveration/` is the public API route bound to app `jeveration`.
+        Any other app's licence is a mismatch, and so is an unkeyed token.
+
+        `/jeveration/health` is exempted at the gateway before ext_authz, like
+        every `/<p>/health`, but the prefix binding still matches it here."""
+        assert _registered_app_key(path) == "jeveration"
+        assert _check_app_route("jeveration", path, "POST") is True
+        assert _check_app_route("jeveration", path, "GET") is True
+        for other in ("conveyor", "agent", "care-bus", "vllm", "w2v", "speech", "coding"):
+            assert _check_app_route(other, path, "POST") is False, other
+        assert _check_app_route(None, path, "POST") is False
+        assert _check_app_route("", path, "POST") is False
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/jeveration",
+            "/jeverationx/",
+            "/jeveration-other/",
+            "/jeverationx/v1/text-to-image",
+            "/jeveration-other/v1/text-to-image",
+            "/api/jeveration/v1/text-to-image",
+        ],
+    )
+    def test_jeveration_binding_does_not_overreach(self, path):
+        """Prefix-bound with the trailing slash: bare, prefixed and lookalike
+        paths stay unregistered."""
+        assert _registered_app_key(path) is None
+
+    @respx.mock
+    async def test_jeveration_licence_allowed_on_jeveration_route(self, client: AsyncClient):
+        """End-to-end through ext_authz: a `jeveration` licence passes."""
+        respx.post(INTROSPECT_URL).respond(200, json=_active_response(app_key="jeveration"))
+        response = await client.post(
+            "/jeveration/v1/text-to-image",
+            headers={"Authorization": "Bearer tok"},
+        )
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+
+    @pytest.mark.parametrize("app_key", ["conveyor", "vllm", "w2v"])
+    @respx.mock
+    async def test_other_licence_on_jeveration_route_is_403(
+        self, app_key: str, client: AsyncClient
+    ):
+        """End-to-end through ext_authz: another app's licence is a mismatch."""
+        respx.post(INTROSPECT_URL).respond(200, json=_active_response(app_key=app_key))
+        response = await client.post(
+            "/jeveration/v1/text-to-image",
+            headers={"Authorization": "Bearer tok"},
+        )
+        assert response.status_code == 403
+        body = response.json()
+        assert body["error"] == "forbidden"
+        assert body["reason"] == "app_route_mismatch"
+        assert response.headers.get("x-error-reason") == "app_route_mismatch"
 
     def test_image_gen_prefix_demands_a_conveyor_licence(self):
         """`/image-gen/` is the native MOSS-Image host and belongs to conveyor,
