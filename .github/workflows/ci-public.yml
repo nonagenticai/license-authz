@@ -44,11 +44,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: install betterleaks 1.10.1 (pinned, sha256-verified)
+      - name: install betterleaks 2.0.3 (pinned, sha256-verified)
         run: |
           set -euo pipefail
-          version=1.10.1
-          sha=c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e
+          version=2.0.3
+          sha=08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac
           curl -fsSL -o "$RUNNER_TEMP/betterleaks.tgz" \
             "https://github.com/betterleaks/betterleaks/releases/download/v${version}/betterleaks_${version}_linux_x64.tar.gz"
           echo "${sha}  $RUNNER_TEMP/betterleaks.tgz" | sha256sum -c -
@@ -56,9 +56,9 @@ jobs:
       - name: scan the tree
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/betterleaks" dir --redact --exit-code 1 --no-banner \
+          "$RUNNER_TEMP/betterleaks" filesystem . --redact --exit-code 1 --no-banner \
             --config=.betterleaks.toml \
-            --gitleaks-ignore-path .betterleaksignore .
+            --ignore-file .betterleaksignore
 
   no-private-refs:
     if: ${{ !github.event.repository.private }}
