@@ -1214,16 +1214,18 @@ class TestAppRouteEnforcement:
 
     def test_registry_is_not_silently_empty(self):
         """A parametrised gate over an EMPTY registry would pass while enforcing
-        nothing, so pin the population. 17 prefixes -> 14 distinct values:
-        /tts/ and /asr/ share the ("w2v", "speech", "conveyor") transition set.
+        nothing, so pin the population. 18 prefixes -> 14 distinct values:
+        /tts/ and /asr/ share one transition set; /image-gen/, /vlm/ and /ocr/
+        share another.
 
         2026-11-22: 17 entries were removed after checking every one against the
         live `api-external-routes` VirtualService and the cluster's Deployments
         — no route existed for any of them, so the binding protected nothing.
         `/image/` retired in favour of `/image-gen/` (conveyor). `/vlm/` and
         `/ocr/` added 2026-12-17, both conveyor. `/jeveration/` added
-        2026-12-20, app `jeveration`."""
-        assert len(APP_ROUTE_REGISTRY) == 17
+        2026-12-20, app `jeveration`. `/embedding/` added 2026-12-30, app
+        `inference-router`."""
+        assert len(APP_ROUTE_REGISTRY) == 18
         assert len(set(APP_ROUTE_REGISTRY.values())) == 14
         assert "/vllm/" in APP_ROUTE_REGISTRY
 
@@ -1231,19 +1233,49 @@ class TestAppRouteEnforcement:
         "path",
         ["/vlm/v1/chat/completions", "/vlm/v1/models", "/ocr/v1/ocr"],
     )
-    def test_vlm_and_ocr_prefixes_demand_a_conveyor_licence(self, path):
+    def test_vlm_and_ocr_prefixes_demand_a_conveyor_or_router_licence(self, path):
         """`/vlm/` and `/ocr/` are the native mlx-inference hosts reached through
-        api.nonagentic.ai; both are bound to app `conveyor` (owner direction
-        2026-12-17). Any other app's licence — including the GPU ones — is a
-        mismatch, and so is an unkeyed token."""
+        api.nonagentic.ai; both accept app `conveyor` (owner direction
+        2026-12-17) and `inference-router` (2026-12-30). Any other app's licence
+        is a mismatch, and so is an unkeyed token."""
         assert _registered_app_key(path) == "conveyor"
+        assert _check_app_route("inference-router", path, "POST") is True
         assert _check_app_route("conveyor", path, "POST") is True
         for other in ("w2v", "speech", "vllm", "agent", "care-bus"):
             assert _check_app_route(other, path, "POST") is False, other
         assert _check_app_route(None, path, "POST") is False
         assert _check_app_route("", path, "POST") is False
 
-    @pytest.mark.parametrize("path", ["/vlm", "/ocr", "/vlmx/a", "/ocrx/a"])
+    @pytest.mark.parametrize("path", ["/embedding/v1/embeddings", "/embedding/v1/rerank"])
+    def test_embedding_prefix_demands_an_inference_router_licence(self, path):
+        """A public signup holds a licence for its own product and brings its own
+        embedding and reranker (owner decision 2026-12-30), so no product key
+        opens the estate's."""
+        assert _registered_app_key(path) == "inference-router"
+        assert _check_app_route("inference-router", path, "POST") is True
+        for product in ("agent", "care-bus", "conveyor", "strata-rag", "strata-ingest", "mcp"):
+            assert _check_app_route(product, path, "POST") is False, product
+        assert _check_app_route(None, path, "POST") is False
+        assert _check_app_route("", path, "POST") is False
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/embedding/v1/embeddings",
+            "/image-gen/v1/images/generations",
+            "/tts/api/tts/synthesize",
+            "/asr/v1/audio/transcriptions",
+            "/unlimited-svg/api/svg",
+            "/vlm/v1/chat/completions",
+            "/ocr/v1/ocr",
+        ],
+    )
+    def test_one_router_licence_opens_every_gpu_route(self, path):
+        assert _check_app_route("inference-router", path, "POST") is True
+
+    @pytest.mark.parametrize(
+        "path", ["/vlm", "/ocr", "/vlmx/a", "/ocrx/a", "/embedding", "/embeddings/a"]
+    )
     def test_vlm_ocr_binding_does_not_overreach(self, path):
         """Prefix-bound with the trailing slash: bare and lookalike paths stay
         unregistered."""
@@ -1359,16 +1391,18 @@ class TestAppRouteEnforcement:
         """TTS/ASR are shared platform services (owner decision 2026-10-22):
         bound to app `speech`, with `w2v` still accepted — and still PRIMARY, so
         unkeyed JWT callers keep deriving `w2v` — until Studio migrates, plus
-        `conveyor` for the M5T content tools. Any other app's licence — the GPU
-        ones included — is a mismatch, and so is an unkeyed token."""
+        `conveyor` for the M5T content tools and `inference-router`, the one token
+        a tenant registers for every estate GPU service (2026-12-30). Any other
+        app's licence is a mismatch, and so is an unkeyed token."""
         from main import _registered_app_keys
 
         assert _registered_app_key(path) == "w2v"
-        assert _registered_app_keys(path) == ("w2v", "speech", "conveyor")
+        assert _registered_app_keys(path) == ("w2v", "speech", "conveyor", "inference-router")
         assert _check_app_route("speech", path, method) is True
         assert _check_app_route("w2v", path, method) is True
         assert _check_app_route("conveyor", path, method) is True
-        for other in ("vllm", "laya", "inference-router", "workers", "licenses", "speechx"):
+        assert _check_app_route("inference-router", path, method) is True
+        for other in ("vllm", "laya", "agent", "care-bus", "workers", "licenses", "speechx"):
             assert _check_app_route(other, path, method) is False, other
         assert _check_app_route(None, path, method) is False
         assert _check_app_route("", path, method) is False

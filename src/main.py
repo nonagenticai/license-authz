@@ -1887,8 +1887,9 @@ APP_ROUTE_REGISTRY: dict[str, str | tuple[str, ...]] = {
     # licence. When Studio migrates, the order flips to
     # ("speech", "w2v", "conveyor"), or `w2v` is dropped.
     # The backing Deployment is ABSENT today — same rule as the three above.
-    "/tts/": ("w2v", "speech", "conveyor"),
-    "/asr/": ("w2v", "speech", "conveyor"),
+    # `inference-router`: see `/embedding/` below.
+    "/tts/": ("w2v", "speech", "conveyor", "inference-router"),
+    "/asr/": ("w2v", "speech", "conveyor", "inference-router"),
     # `/image-gen/` is the NATIVE image host (POST /v1/images/generations), not
     # the modality-gateway dialect above: it forwards straight to the estate's
     # own image-generation server, and conveyor is the caller that owns it
@@ -1897,7 +1898,7 @@ APP_ROUTE_REGISTRY: dict[str, str | tuple[str, ...]] = {
     # reached nothing once the image server stopped mounting the legacy
     # /api/image/generate path, so keeping a binding for it only kept a dead
     # public path alive.
-    "/image-gen/": "conveyor",
+    "/image-gen/": ("conveyor", "inference-router"),
     # `/unlimited-svg/` is the NATIVE SVG host on mini1 (POST /api/svg, raw image
     # bytes -> editable SVG), not a modality gateway: gitops routes the prefix
     # straight to the estate's internal SVG host and strips it. Owner direction
@@ -1905,7 +1906,7 @@ APP_ROUTE_REGISTRY: dict[str, str | tuple[str, ...]] = {
     # each on its own existing app licence (the `/tts/` tuple shape). The host
     # itself mounts no auth; this edge binding is the licence gate. `/<p>/health`
     # stays open (2-segment health paths are exempted before ext_authz).
-    "/unlimited-svg/": ("conveyor", "agent", "care-bus"),
+    "/unlimited-svg/": ("conveyor", "agent", "care-bus", "inference-router"),
     # `/vlm/` and `/ocr/` are the native mlx-inference hosts reached through
     # api.nonagentic.ai: `/vlm/` forwards to the tailnet VLM host on :9131 (Qwen2-VL
     # chat/vision), `/ocr/` forwards to mlx-ocr-gateway, which injects the
@@ -1913,8 +1914,18 @@ APP_ROUTE_REGISTRY: dict[str, str | tuple[str, ...]] = {
     # Owner direction 2026-12-17 ("Add https gateway routes"): conveyor is the
     # licensed caller that owns the vision / OCR actions.
     # The prefixes strip at the edge; any other app's licence is a mismatch.
-    "/vlm/": "conveyor",
-    "/ocr/": "conveyor",
+    "/vlm/": ("conveyor", "inference-router"),
+    "/ocr/": ("conveyor", "inference-router"),
+    # `/embedding/` is the estate's embedding and reranker host (bge-m3 +
+    # bge-reranker-v2-m3) behind mlx-vlm-gateway. Owner decision 2026-12-30: the
+    # estate's GPU services are ordinary providers — a tenant registers URL +
+    # token, and a public signup brings its own. The token for all of them is the
+    # tenant's `inference-router` licence, because a signup holds a licence for
+    # its own product (`agent`, `care-bus`, `conveyor`, a strata app) but never
+    # that one. So a product key must not be added here, and the product keys
+    # still accepted on the GPU prefixes above are a transition set: they go once
+    # the existing tenants' registrations carry their `inference-router` token.
+    "/embedding/": "inference-router",
     # `/jeveration/` is the new public API route bound to the `jeveration`
     # licence app: a licence for any other app is a mismatch, and an unkeyed
     # token is refused. Prefix-bound with the trailing slash, so the bare
